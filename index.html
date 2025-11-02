@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Social Media Behaviour — Interactive Animation</title>
+  <style>
+    :root{
+      --bg:#0f1724;
+      --panel:#071129;
+      --muted: #9aa8c5;
+      --accent1:#ff6b6b;
+      --accent2:#6be7ff;
+      --accent3:#ffd36b;
+      --accent4:#8aff7a;
+      --glass: rgba(255,255,255,0.04);
+      --glass-2: rgba(255,255,255,0.02);
+      font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial;
+    }
+    html,body{height:100%;margin:0;background:linear-gradient(120deg,var(--bg) 0%, #081024 60%);color:#e6eef8}
+    .container{display:grid;grid-template-columns: 1fr 380px;gap:18px;padding:18px;height:100vh;box-sizing:border-box}
+
+    /* Left large canvas */
+    .canvas{background:linear-gradient(180deg,var(--glass) 0%, transparent 60%);border-radius:12px;padding:14px;box-shadow: 0 10px 30px rgba(2,6,23,0.6);position:relative;overflow:hidden}
+    svg#network{width:100%;height:100%;display:block;border-radius:8px}
+
+    /* Right panel controls */
+    .panel{background:linear-gradient(180deg,var(--panel), rgba(10,20,40,0.75));border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:12px}
+    .heading{font-size:18px;font-weight:600;color:white}
+    .control-row{display:flex;gap:8px;align-items:center}
+    .control-row label{flex:1;font-size:12px;color:var(--muted)}
+    .slider{appearance:none;width:100%;height:8px;background:linear-gradient(90deg,var(--accent2),var(--accent1));border-radius:999px;outline:none}
+    .select,.button{background:transparent;border:1px solid rgba(255,255,255,0.06);padding:8px;border-radius:8px;color:var(--muted)}
+    .button{cursor:pointer}
+
+    /* metrics */
+    .metrics{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
+    .metric{background:var(--glass-2);padding:10px;border-radius:8px}
+    .metric h3{margin:0;font-size:12px;color:var(--muted)}
+    .metric p{margin:6px 0 0;font-weight:700;font-size:16px}
+
+    /* legend */
+    .legend{display:flex;gap:10px;flex-wrap:wrap}
+    .legend .item{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--muted)}
+    .swatch{width:12px;height:12px;border-radius:4px}
+
+    .footer{margin-top:auto;font-size:11px;color:var(--muted)}
+
+    /* tooltip */
+    .tooltip{position:absolute;pointer-events:none;padding:8px;border-radius:6px;background:rgba(0,0,0,0.6);border:1px solid rgba(255,255,255,0.04);font-size:12px;color:#fff}
+
+    /* micro animation for pulses */
+    @keyframes pulse{0%{transform:scale(1);opacity:0.9}50%{transform:scale(1.6);opacity:0.25}100%{transform:scale(1);opacity:0}}
+    .pulse{fill:none;stroke:rgba(255,255,255,0.12);stroke-width:2}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="canvas">
+      <svg id="network"></svg>
+      <div id="tooltip" class="tooltip" style="display:none"></div>
+    </div>
+
+    <div class="panel">
+      <div class="heading">Social Context Recommendation — Interactive Demo</div>
+
+      <div class="control-row">
+        <label>Algorithm</label>
+        <select id="algo" class="select">
+          <option value="content">Content-based</option>
+          <option value="collab">Collaborative Filtering</option>
+          <option value="social">Social-context Aware</option>
+        </select>
+      </div>
+
+      <div class="control-row">
+        <label>Homophily (similarity weight)</label>
+        <input id="hom" class="slider" type="range" min="0" max="1" step="0.01" value="0.6">
+      </div>
+
+      <div class="control-row">
+        <label>Exploration (serendipity)</label>
+        <input id="explore" class="slider" type="range" min="0" max="1" step="0.01" value="0.25">
+      </div>
+
+      <div class="control-row">
+        <label>Trust decay (social influence)</label>
+        <input id="decay" class="slider" type="range" min="0" max="1" step="0.01" value="0.15">
+      </div>
+
+      <div style="display:flex;gap:8px">
+        <button id="step" class="button">Step</button>
+        <button id="auto" class="button">Play</button>
+        <button id="reset" class="button">Reset</button>
+      </div>
+
+      <div class="metrics">
+        <div class="metric"><h3>Precision</h3><p id="prec">—</p></div>
+        <div class="metric"><h3>Recall</h3><p id="rec">—</p></div>
+        <div class="metric"><h3>F1-score</h3><p id="f1">—</p></div>
+        <div class="metric"><h3>NDCG (top10)</h3><p id="ndcg">—</p></div>
+      </div>
+
+      <div style="margin-top:8px">
+        <div class="legend">
+          <div class="item"><div class="swatch" style="background:var(--accent2)"></div>Active user</div>
+          <div class="item"><div class="swatch" style="background:var(--accent1)"></div>Highly influential</div>
+          <div class="item"><div class="swatch" style="background:var(--accent3)"></div>Content node</div>
+          <div class="item"><div class="swatch" style="background:var(--accent4)"></div>Recommended flow</div>
+        </div>
+      </div>
+
+      <div class="footer">Parameters shown control a simplified recommender and a cascading behaviour simulator. Use Step to advance one timestep; Play to animate.</div>
+    </div>
+  </div>
+
+  <!-- D3 + tiny helpers from CDN -->
+  <script src="https://unpkg.com/d3@7"></script>
+  <script>
+    /* --- Data generation and model abstractions --- */
+    const width = document.querySelector('.canvas').clientWidth;
+    const height = document.querySelector('.canvas').clientHeight;
+    const svg = d3.select('#network').attr('viewBox', [0,0,width,height]);
+    const tooltip = d3.select('#tooltip');
+
+    const params = {
+      homophily: +document.getElementById('hom').value,
+      explore: +document.getElementById('explore').value,
+      decay: +document.getElementById('decay').value,
+      algo: document.getElementById('algo').value
+    };
+
+    // generate synthetic users and content
+    function generateGraph(nUsers=40, nContent=12){
+      const users = d3.range(nUsers).map(i=>{
+        // each user has a topical vector (3 dims), an activity score and influence
+        const topic = [Math.random(),Math.random(),Math.random()];
+        const norm = Math.sqrt(topic[0]*topic[0]+topic[1]*topic[1]+topic[2]*topic[2]);
+        for(let j=0;j<3;j++) topic[j]/=norm;
+        return {id:'u'+i,type:'user',topic,activity:0.2+Math.random()*0.8,influence:Math.random(),x:Math.random()*width,y:Math.random()*height}
+      });
+      const contents = d3.range(nContent).map(i=>{
+        const topic = [Math.random(),Math.random(),Math.random()];
+        const norm = Math.sqrt(topic[0]*topic[0]+topic[1]*topic[1]+topic[2]*topic[2]);
+        for(let j=0;j<3;j++) topic[j]/=norm;
+        return {id:'c'+i,type:'content',topic,quality:0.4+Math.random()*0.6,pop:Math.random()*0.2}
+      });
+      // social edges between users (prob by topical similarity)
+      const links = [];
+      for(let i=0;i<users.length;i++){
+        for(let j=i+1;j<users.length;j++){
+          const sim = dot(users[i].topic,users[j].topic);
+          // create edge if similarity + randomness > threshold
+          if(Math.random() < 0.25 + sim*0.5){
+            links.push({source:users[i].id,target:users[j].id,weight:0.2+sim*0.8});
+          }
+        }
+      }
+      // ground-truth interactions: some users have liked some content beforehand
+      const interactions = new Map();
+      users.forEach(u=>{
+        interactions.set(u.id,new Set());
+        contents.forEach(c=>{ if(Math.random() < 0.12 + dot(u.topic,c.topic)*0.45) interactions.get(u.id).add(c.id); })
+      });
+      return {users,contents,links,interactions};
+    }
+
+    function dot(a,b){return a[0]*b[0]+a[1]*b[1]+a[2]*b[2];}
+
+    // compute recommendation score depending on algorithm
+    function scoreFor(user,content,graph,params){
+      // base content affinity
+      const contentSim = dot(user.topic,content.topic);
+      let base = contentSim * content.quality;
+
+      if(params.algo==='content'){
+        // content-based: homophily weight increases weight of topic
+        return base * (1 + params.homophily);
+      } else if(params.algo==='collab'){
+        // collaborative: users similar or with shared interactions contribute
+        // sum of neighbors who interacted
+        const neighbors = adjacency[user.id] || [];
+        let neighborSignal = 0;
+        neighbors.forEach(nb=>{ if(graph.interactions.get(nb.id).has(content.id)) neighborSignal += nb.influence; });
+        return base*(1+0.8*neighborSignal) * (1-params.explore) + params.explore*(Math.random()*0.6);
+      } else {
+        // social-context aware: combine content and social influence + trust decay
+        const neighbors = adjacency[user.id] || [];
+        let soc=0;
+        neighbors.forEach(nb=>{ const sim = dot(user.topic,nb.topic); soc += sim*nb.influence; });
+        return base*(1 + params.homophily*0.8 + soc*(1-params.decay)) + params.explore*Math.random()*0.6;
+      }
+    }
+
+    // simplified metrics: precision/recall/F1/NDCG (topK)
+    function evaluateRecommendations(graph, recommendations, K=5){
+      // for each user, topK recommended -- compute precision/recall vs interactions held out (treat interactions as ground truth)
+      let precisions=[], recalls=[], ndcgs=[];
+      graph.users.forEach(u=>{
+        const gt = graph.interactions.get(u.id);
+        const recs = recommendations[u.id] ? recommendations[u.id].slice(0,K) : [];
+        const hits = recs.filter(r=>gt.has(r)).length;
+        precisions.push(recs.length? hits/recs.length:0);
+        recalls.push(gt.size? hits/Math.min(gt.size,K):0);
+        // dcg
+        let dcg=0, idcg=0;
+        for(let i=0;i<recs.length;i++) if(gt.has(recs[i])) dcg += 1/Math.log2(i+2);
+        // ideal dcg = min(K,gt.size)
+        for(let i=0;i<Math.min(K,gt.size);i++) idcg += 1/Math.log2(i+2);
+        ndcgs.push(idcg? dcg/idcg:0);
+      });
+      const mean = arr=> arr.reduce((a,b)=>a+b,0)/Math.max(1,arr.length);
+      const p = mean(precisions), r = mean(recalls);
+      return {precision:p, recall:r, f1: (p+r)? 2*p*r/(p+r) : 0, ndcg: mean(ndcgs)};
+    }
+
+    // create adjacency map for quick neighbor listing
+    let adjacency = {};
+
+    // globals for simulation
+    let graph = generateGraph(40,14);
+    function buildAdj(){
+      adjacency = {};
+      graph.users.forEach(u=> adjacency[u.id]=[]);
+      graph.links.forEach(l=>{
+        const s = graph.users.find(x=>x.id===l.source);
+        const t = graph.users.find(x=>x.id===l.target);
+        if(s && t){ adjacency[s.id].push(t); adjacency[t.id].push(s); }
+      });
+    }
+
+    buildAdj();
+
+    /* --- Visualisation setup --- */
+    // force simulation: users and content nodes
+    const nodes = graph.users.concat(graph.contents.map(c=>Object.assign({},c)));
+    const nodeById = new Map(nodes.map(n=>[n.id,n]));
+
+    const linkObjs = graph.links.map(l=>({source: l.source, target:l.target, weight:l.weight}));
+
+    const simulation = d3.forceSimulation(nodes)
+      .force('charge', d3.forceManyBody().strength(d=> d.type==='user' ? -12 : -2))
+      .force('center', d3.forceCenter(width/2, height/2))
+      .force('link', d3.forceLink(linkObjs).id(d=>d.id).distance(d=> d.type==='user'? 60:100).strength(d=>d.weight*0.7))
+      .force('collision', d3.forceCollide().radius(d=> d.type==='user'? 9:18))
+      .on('tick', ticked);
+
+    // draw links
+    const link = svg.append('g').attr('stroke','rgba(255,255,255,0.05)').selectAll('line').data(linkObjs).join('line').attr('stroke-width',d=>Math.sqrt(d.weight)*1.6)
+
+    // draw content edges (recommendation flows) separately
+    const flowGroup = svg.append('g');
+
+    // draw nodes
+    const gNodes = svg.append('g').selectAll('g').data(nodes).join('g').attr('class','node');
+
+    gNodes.append('circle').attr('r', d=> d.type==='user'?8:14).attr('fill',d=> d.type==='user'? d3.interpolateCool(d.influence) : 'url(#gradContent)')
+      .attr('stroke','rgba(255,255,255,0.06)').attr('stroke-width',1)
+      .on('mouseenter', showTip).on('mouseleave', hideTip).on('click', nodeClick);
+
+    // content label
+    gNodes.filter(d=>d.type==='content').append('text').text(d=>d.id).attr('font-size',10).attr('dy',4).attr('text-anchor','middle').attr('fill','#081022').attr('opacity',0.85)
+
+    // gradients
+    const defs = svg.append('defs');
+    const grad = defs.append('linearGradient').attr('id','gradContent').attr('x1','0%').attr('x2','100%');
+    grad.append('stop').attr('offset','0%').attr('stop-color',getComputedStyle(document.documentElement).getPropertyValue('--accent3').trim());
+    grad.append('stop').attr('offset','100%').attr('stop-color',getComputedStyle(document.documentElement).getPropertyValue('--accent4').trim());
+
+    // pulses for influential nodes
+    const pulses = svg.append('g');
+
+    function ticked(){
+      link.attr('x1',d=> nodeById.get(d.source).x)
+          .attr('y1',d=> nodeById.get(d.source).y)
+          .attr('x2',d=> nodeById.get(d.target).x)
+          .attr('y2',d=> nodeById.get(d.target).y);
+
+      gNodes.attr('transform', d=> `translate(${d.x},${d.y})`);
+    }
+
+    function showTip(event,d){
+      tooltip.style('display', 'block').style('left', (d.x+14)+'px').style('top', (d.y+8)+'px').html(
+        d.type==='user' ? `<strong>${d.id}</strong><br/>influence: ${d.influence.toFixed(2)}<br/>topic: ${d.topic.map(v=>v.toFixed(2)).join(',')}` : `<strong>${d.id}</strong><br/>quality: ${d.quality.toFixed(2)}`
+      );
+    }
+    function hideTip(){ tooltip.style('display','none'); }
+
+    function nodeClick(e,d){
+      // focus the node: highlight its neighbors and recommended flows
+      if(d.type==='content'){
+        // pulse content
+        pulses.selectAll('*').remove();
+        pulses.append('circle').attr('cx',d.x).attr('cy',d.y).attr('r',14).attr('class','pulse').style('stroke',getComputedStyle(document.documentElement).getPropertyValue('--accent3')).transition().duration(1200).attr('r',40).style('opacity',0).on('end',()=>pulses.selectAll('*').remove());
+      }
+    }
+
+    /* --- Recommendation & animation logic --- */
+    function recommendAll(){
+      // produce ranked list per user
+      const recs = {};
+      graph.users.forEach(u=>{
+        const scores = graph.contents.map(c=>({id:c.id,score:scoreFor(u,c,graph,params)}));
+        scores.sort((a,b)=>b.score-a.score);
+        recs[u.id] = scores.map(s=>s.id);
+      });
+      return recs;
+    }
+
+    function drawFlows(recs,topK=3){
+      flowGroup.selectAll('*').remove();
+      const flows = [];
+      graph.users.forEach(u=>{
+        for(let i=0;i<topK;i++){
+          const cid = recs[u.id][i]; if(!cid) continue;
+          flows.push({source: u, target: nodeById.get(cid), rank:i});
+        }
+      });
+      // draw curved lines from user to content
+      const path = flowGroup.selectAll('path').data(flows).join('path')
+        .attr('fill','none').attr('stroke',getComputedStyle(document.documentElement).getPropertyValue('--accent4')).attr('stroke-opacity',0.6).attr('stroke-width',1.6)
+        .attr('d', d=> linkPath(d.source,d.target));
+
+      // animate strokes
+      path.attr('stroke-dasharray', function(){ const L = this.getTotalLength(); return L+' '+L; }).attr('stroke-dashoffset', function(){ return this.getTotalLength(); })
+        .transition().duration(1200).ease(d3.easeCubicOut).attr('stroke-dashoffset',0);
+
+      // small arrow heads as circles
+      flowGroup.selectAll('circle.flowdot').data(flows).join('circle').attr('class','flowdot').attr('r',3).attr('fill',getComputedStyle(document.documentElement).getPropertyValue('--accent4'))
+        .attr('cx',d=>d.source.x).attr('cy',d=>d.source.y).transition().duration(1200).attr('cx',d=>d.target.x).attr('cy',d=>d.target.y).ease(d3.easeQuadOut);
+    }
+
+    function linkPath(a,b){
+      const dx = b.x - a.x, dy = b.y - a.y, dr = Math.sqrt(dx*dx+dy*dy)*0.7;
+      return `M${a.x},${a.y} Q${(a.x+b.x)/2 + dr*0.1},${(a.y+b.y)/2 - dr*0.2} ${b.x},${b.y}`;
+    }
+
+    function updateMetricsDisplay(stats){
+      document.getElementById('prec').innerText = (stats.precision*100).toFixed(1)+'%';
+      document.getElementById('rec').innerText = (stats.recall*100).toFixed(1)+'%';
+      document.getElementById('f1').innerText = (stats.f1*100).toFixed(1)+'%';
+      document.getElementById('ndcg').innerText = (stats.ndcg*100).toFixed(1)+'%';
+    }
+
+    // timeline / stepping
+    let timestep = 0;
+    function step(){
+      // recompute params
+      params.homophily = +document.getElementById('hom').value;
+      params.explore = +document.getElementById('explore').value;
+      params.decay = +document.getElementById('decay').value;
+      params.algo = document.getElementById('algo').value;
+
+      // compute recommendations and flows
+      const recs = recommendAll();
+      drawFlows(recs,3);
+
+      // evaluate
+      const stats = evaluateRecommendations(graph,recs,5);
+      updateMetricsDisplay(stats);
+
+      // Simulate a cascade step: some recommended items are adopted based on score and social influence
+      const adoptionProbBase = 0.06 + params.explore*0.4; // exploration increases spontaneous adoption
+      const newAdoptions = [];
+      graph.users.forEach(u=>{
+        // pick top-1 recommended
+        const top = recs[u.id][0];
+        if(!top) return;
+        const cnode = graph.contents.find(x=>x.id===top);
+        const s = scoreFor(u,cnode,graph,params);
+        // social boost from neighbors who already adopted
+        let socialBoost = 0;
+        (adjacency[u.id]||[]).forEach(nb=>{ if(graph.interactions.get(nb.id).has(top)) socialBoost += nb.influence*(1-params.decay); });
+        const adoptProb = Math.min(1, adoptionProbBase + 0.6*(s) + socialBoost);
+        if(Math.random() < adoptProb){ graph.interactions.get(u.id).add(top); newAdoptions.push({user:u,content:cnode}); }
+      });
+
+      // animate adoptions as bright pulses
+      newAdoptions.forEach(a=>{
+        pulses.append('circle').attr('cx',a.user.x).attr('cy',a.user.y).attr('r',6).attr('fill',getComputedStyle(document.documentElement).getPropertyValue('--accent2')).attr('opacity',0.9)
+          .transition().duration(900).attr('cx',a.content.x).attr('cy',a.content.y).attr('r',12).attr('opacity',0.2).remove();
+      });
+
+      // influence update: adopters increase influence slightly
+      newAdoptions.forEach(a=>{ a.user.influence = Math.min(1, a.user.influence + 0.02 + 0.05*a.content.quality); });
+
+      // update node fill based on updated influence
+      gNodes.selectAll('circle').attr('fill', d=> d.type==='user'? d3.interpolateCool(d.influence) : 'url(#gradContent)');
+
+      timestep++;
+    }
+
+    // auto-play controls
+    let playing=false, timer=null;
+    document.getElementById('step').addEventListener('click', ()=> { step(); });
+    document.getElementById('auto').addEventListener('click', ()=>{
+      playing = !playing; document.getElementById('auto').innerText = playing? 'Pause':'Play';
+      if(playing){ timer = setInterval(step,1400); } else { clearInterval(timer); }
+    });
+    document.getElementById('reset').addEventListener('click', ()=>{
+      if(timer) clearInterval(timer); playing=false; document.getElementById('auto').innerText='Play';
+      graph = generateGraph(40,14); buildAdj();
+      // restart positions and simulation
+      nodes.length = 0; graph.users.concat(graph.contents).forEach(n=>nodes.push(n));
+      nodeById.clear(); nodes.forEach(n=>nodeById.set(n.id,n));
+      simulation.nodes(nodes);
+      simulation.force('link').links(graph.links.map(l=>({source:l.source,target:l.target,weight:l.weight})));
+      simulation.alpha(1).restart();
+    });
+
+    // update adjacency if sliders changed
+    ['hom','explore','decay','algo'].forEach(id=> document.getElementById(id).addEventListener('input', ()=>{/* instantaneous parameter change */}));
+
+    // initial draw
+    step();
+
+    // expose for debugging
+    window._graph = graph;
+    window._nodes = nodes;
+
+    // responsiveness
+    window.addEventListener('resize', ()=>{
+      const w = document.querySelector('.canvas').clientWidth; const h = document.querySelector('.canvas').clientHeight;
+      svg.attr('viewBox', [0,0,w,h]);
+      simulation.force('center', d3.forceCenter(w/2,h/2));
+      simulation.alpha(0.3).restart();
+    });
+  </script>
+</body>
+</html>
